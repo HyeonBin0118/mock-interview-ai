@@ -1,6 +1,6 @@
 import os
 import time
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app import models
@@ -19,6 +19,7 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 def submit_answer(
     question_id: int,
     audio: UploadFile = File(...),
+    local_transcript: str = Form(None),
     db: Session = Depends(get_db)
 ):
     question = db.query(models.Question).filter(
@@ -32,7 +33,7 @@ def submit_answer(
         f.write(audio.file.read())
 
     try:
-        answer_text = transcribe_audio(file_path)
+        answer_text = local_transcript if local_transcript is not None else transcribe_audio(file_path)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Whisper 변환 실패: {e}")
 

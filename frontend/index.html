@@ -508,6 +508,8 @@
                         <button class="btn-ghost" onclick="backToMethodSelect()">← 뒤로</button>
                         <span style="font-size:0.8rem; color:#666;">마이크 녹음</span>
                     </div>
+                    <label for="sttModel">음성 인식 모델</label>
+                    <select id="sttModel"><option value="api">Whisper API</option><option value="local">로컬 Whisper V2</option></select>
                     <select id="micSelect"></select>
                     <div class="record-section">
                         <div class="timer hidden" id="timer">00:00</div>
@@ -949,23 +951,62 @@
         }
 
         async function processRecording() {
-            const formData = new FormData();
-            formData.append('audio', currentAudioBlob, 'answer.webm');
-            try {
-                const q = questions[currentIdx];
-                const res = await fetch(`${API}/questions/${q.id}/answers`, { method: 'POST', body: formData });
-                const data = await res.json();
-                const m = String(Math.floor(recordedDuration / 60)).padStart(2, '0');
-                const s = String(recordedDuration % 60).padStart(2, '0');
-                document.getElementById('durationBadge').textContent = `🕐 녹음 시간: ${m}:${s}`;
-                document.getElementById('transcriptText').value = data.answer_text;
-                document.getElementById('transcriptSection').classList.remove('hidden');
-                document.getElementById('recordStatus').textContent = '텍스트를 확인하고 수정 후 평가받으세요';
-                document.getElementById('transcriptSection').dataset.answerId = data.answer_id;
-            } catch (e) {
-                document.getElementById('recordStatus').textContent = '오류: ' + e.message;
-            }
+    const formData = new FormData();
+    formData.append('audio', currentAudioBlob, 'answer.webm');
+
+    try {
+        const q = questions[currentIdx];
+        if (document.getElementById('sttModel').value === 'local') {
+            document.getElementById('recordStatus').textContent = '로컬 V2로 자막 생성 중…';
+            const local = await fetch('http://127.0.0.1:8765/transcribe', {
+                method: 'POST',
+                body: currentAudioBlob
+            });
+            if (!local.ok) throw new Error(`로컬 V2 오류 (${local.status})`);
+            const result = await local.json();
+            if (!result.answer_text?.trim()) throw new Error('녹음에서 음성을 인식하지 못했습니다.');
+            formData.append('local_transcript', result.answer_text);
         }
+        const res = await fetch(`${API}/questions/${q.id}/answers`, {
+            method: 'POST',
+            body: formData
+        });
+
+        if (!res.ok) {
+            throw new Error(`음성 인식 요청에 실패했습니다 (${res.status})`);
+        }
+
+        const data = await res.json();
+        if (typeof data.answer_text !== 'string') {
+            throw new Error('서버 응답에서 자막을 찾을 수 없습니다.');
+        }
+
+        // Whisper가 받아쓴 기술명을 화면에 표시할 표기로 변환한다.
+        const terms = {
+            '포스트 그레스': 'PostgreSQL',
+            '포스트그레스': 'PostgreSQL',
+            '레디스': 'Redis',
+            '큐로라': 'QLoRA',
+            '로라': 'LoRA'
+        };
+
+        const displayText = data.answer_text.replace(
+            /포스트\s?그레스|레디스|큐로라|로라/g,
+            term => terms[term.replace(/\s/, '')]
+        );
+
+        const m = String(Math.floor(recordedDuration / 60)).padStart(2, '0');
+        const s = String(recordedDuration % 60).padStart(2, '0');
+
+        document.getElementById('durationBadge').textContent = `🕐 녹음 시간: ${m}:${s}`;
+        document.getElementById('transcriptText').value = displayText;
+        document.getElementById('transcriptSection').classList.remove('hidden');
+        document.getElementById('recordStatus').textContent = '텍스트를 확인하고 수정 후 평가받으세요';
+        document.getElementById('transcriptSection').dataset.answerId = data.answer_id;
+    } catch (e) {
+        document.getElementById('recordStatus').textContent = '오류: ' + e.message;
+    }
+}
 
         async function submitTranscript() {
             const editedText = document.getElementById('transcriptText').value.trim();
